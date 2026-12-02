@@ -38,6 +38,12 @@ do not return in time, the round ends and everyone else goes back to the room.
 Expand the details below the table to
 inspect public melds, specials and discards.
 
+For a short presentation, open **http://127.0.0.1:5173/?demo**. You play seat 1
+against three bots in a scripted round that is one turn from winning. Discard
+the highlighted 1BIN, Claim the Peng on 6BIN, discard 7TAO, Claim the Chi on
+3TAO, discard 9BIN, then Draw front (a flower) and Draw back to win. The script
+lives in `backend/src/game/demo.js`.
+
 ## Setup
 
 Install Git and **Node.js 22.12 or newer**, including npm. Check your installation:

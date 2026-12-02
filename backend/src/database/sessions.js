@@ -77,21 +77,35 @@ export async function openSessionDatabase(connectionString) {
             const result = await readers.query(`
                 WITH boundaries AS (
                     SELECT date_trunc($1, $2::timestamptz AT TIME ZONE 'America/New_York') AS local_start
-                ), best AS (
-                    SELECT DISTINCT ON (COALESCE(p.player_id, p.id))
-                        s.round_id, p.name, s.points, s.completed_at
-                    FROM winner_scores s JOIN session_participants p ON p.id = s.participant_id,
-                        boundaries b
-                    WHERE s.completed_at >= b.local_start AT TIME ZONE 'America/New_York'
-                        AND s.completed_at < (b.local_start +
-                            CASE WHEN $1 = 'day' THEN interval '1 day' ELSE interval '1 week' END)
-                            AT TIME ZONE 'America/New_York'
-                    ORDER BY COALESCE(p.player_id, p.id), s.points DESC, s.completed_at, s.round_id
-                )
+                ), ${BEST_SCORES_SQL}
                 SELECT rank() OVER (ORDER BY points DESC)::int AS rank,
                     name, points::float8 AS score, completed_at AS "completedAt"
                 FROM best ORDER BY points DESC, completed_at, round_id LIMIT 50`, [unit, now]);
             return { period, timezone: 'America/New_York', entries: result.rows };
+        },
+        // The winner's place on the daily and weekly boards of the day the round was won,
+        // or null if the round's score is not saved. Ranks match leaderboard(): equal scores tie.
+        async standings(roundId) {
+            const standings = {};
+            for (const [period, unit] of [['daily', 'day'], ['weekly', 'week']]) {
+                const result = await readers.query(`
+                    WITH target AS (
+                        SELECT s.points, s.completed_at, COALESCE(p.player_id, p.id) AS player_key
+                        FROM winner_scores s JOIN session_participants p ON p.id = s.participant_id
+                        WHERE s.round_id = $2
+                    ), boundaries AS (
+                        SELECT date_trunc($1, (SELECT completed_at FROM target) AT TIME ZONE 'America/New_York')
+                            AS local_start
+                    ), ${BEST_SCORES_SQL}
+                    SELECT 1 + (SELECT count(*) FROM best WHERE best.points > mine.points)::int AS rank,
+                        (SELECT count(*) FROM best)::int AS entries,
+                        mine.points::float8 AS "bestScore",
+                        mine.round_id = $2 AS "isPersonalBest"
+                    FROM best mine JOIN target ON mine.player_key = target.player_key`, [unit, roundId]);
+                if (result.rowCount === 0) return null;
+                standings[period] = result.rows[0];
+            }
+            return standings;
         },
         async scoreSaved(roundId) {
             const result = await readers.query('SELECT 1 FROM winner_scores WHERE round_id = $1', [roundId]);
@@ -125,6 +139,20 @@ export async function openSessionDatabase(connectionString) {
         },
     };
 }
+
+// Each player's best winning hand within boundaries.local_start's day or week ($1).
+// A player is their tab identity, or the participant row for scores saved without one.
+const BEST_SCORES_SQL = `best AS (
+    SELECT DISTINCT ON (COALESCE(p.player_id, p.id))
+        s.round_id, p.name, s.points, s.completed_at, COALESCE(p.player_id, p.id) AS player_key
+    FROM winner_scores s JOIN session_participants p ON p.id = s.participant_id,
+        boundaries b
+    WHERE s.completed_at >= b.local_start AT TIME ZONE 'America/New_York'
+        AND s.completed_at < (b.local_start +
+            CASE WHEN $1 = 'day' THEN interval '1 day' ELSE interval '1 week' END)
+            AT TIME ZONE 'America/New_York'
+    ORDER BY COALESCE(p.player_id, p.id), s.points DESC, s.completed_at, s.round_id
+)`;
 
 async function endOpenSessions(client, reason) {
     await client.query(`UPDATE session_rounds SET ended_at = now(), end_reason = $1

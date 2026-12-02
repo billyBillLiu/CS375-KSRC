@@ -1,7 +1,8 @@
 import { backs, drawSprite, loadAtlas, loadImage, tableSprites, tiles } from './atlas.js';
 import { getDiscardDisplay } from '../game/view.js';
 
-import { drawBanner, drawMenu } from './menu.js';
+import { drawMenu, drawReconnectNotice } from './menu.js';
+import { drawResults } from './results.js';
 import { CENTER_TABLE, DISCARD_CAPACITY, HAND_TILE_HEIGHT, HAND_TILE_WIDTH, layoutPlayerHand, layoutDiscards, SPECIAL_CAPACITY, TABLE_WIDTH, TABLE_HEIGHT } from './layout.js';
 
 export async function initializeRenderer(canvas) {
@@ -18,7 +19,8 @@ export async function initializeRenderer(canvas) {
 
     let view = null;
     let menu = null;
-    let banner = null;
+    let reconnectNotice = null;
+    let results = null;
 
     function draw() {
         const { width, height } = canvas.getBoundingClientRect();
@@ -74,7 +76,8 @@ export async function initializeRenderer(canvas) {
             }
         }
         if (menu) drawMenu(context, atlas, menu);
-        else if (banner) drawBanner(context, banner);
+        else if (reconnectNotice) drawReconnectNotice(context, atlas, reconnectNotice);
+        else if (results) drawResults(context, atlas, results, performance.now());
     }
 
     function drawCenter() {
@@ -129,9 +132,15 @@ export async function initializeRenderer(canvas) {
             menu = nextMenu;
             draw();
         },
-        setBanner(nextBanner) {
-            if (nextBanner === banner) return;
-            banner = nextBanner;
+        // The reconnect countdown drawn over the table during a round; null hides it.
+        // The end-of-round screen; null hides it. Call again each frame while it animates.
+        setResults(nextResults) {
+            results = nextResults;
+            draw();
+        },
+        setReconnectNotice(nextNotice) {
+            if (nextNotice === null && reconnectNotice === null) return;
+            reconnectNotice = nextNotice;
             draw();
         },
         destroy() {

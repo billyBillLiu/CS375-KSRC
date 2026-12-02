@@ -1,4 +1,4 @@
-import { getBestClaim } from './rules.js';
+import { getBestClaim, winningGroups } from './rules.js';
 
 // Build an allowlisted view, never a copy of the complete engine state.
 export function createGameView(state, seat, serverNow = Date.now()) {
@@ -42,6 +42,8 @@ export function createGameView(state, seat, serverNow = Date.now()) {
     if (state.phase === 'over' && state.winner !== null) {
         view.score = state.score ? { ...state.score } : null;
         view.revealedWinnerHand = state.players[state.winner].concealed.map(copyTile);
+        view.revealedWinnerGroups = winningGroups(state.players[state.winner], state.gold)
+            ?.map((group) => ({ kind: group.kind, tiles: group.tiles.map(copyTile) })) ?? null;
     }
     return view;
 }

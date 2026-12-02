@@ -3,10 +3,11 @@ import {
     abandonRound, claimRetainedChi, createRound, discard, drawBack, drawFront, pauseRound, resumeRound, submitClaim,
 } from '../game/engine.js';
 import { createGameView } from '../game/view.js';
-import { MAX_NAME_LENGTH, SEAT_COUNT, SERVER_MESSAGES, createMessage } from '../../../shared/protocol.js';
+import { DEMO_BOT_NAMES, createDemoRound, playDemoBots } from '../game/demo.js';
+import { MAX_NAME_LENGTH, RECONNECT_HOLD_MS, SEAT_COUNT, SERVER_MESSAGES, createMessage } from '../../../shared/protocol.js';
 
-// How long a disconnected player's seat is held during a round before it ends.
-export const RECONNECT_HOLD_MS = 30000;
+// Pause between demo bot actions so an audience can follow each move.
+const DEMO_STEP_MS = 900;
 const NO_ACTIONS = Object.freeze({ drawFront: false, drawBack: false, discard: false, claim: null, pass: false });
 
 // Thrown for requests the player cannot make; the message is sent back as an error.
@@ -16,8 +17,8 @@ export class RoomError extends Error {}
 // clients never say which seat they are acting for. Each seat also has a private
 // token so its player can reclaim it after a dropped connection.
 export function createRoomManager({
-    createGame = createRound, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
-    sessionDatabase = null,
+    createGame = createRound, createDemo = createDemoRound, now = Date.now, setTimer = setTimeout,
+    clearTimer = clearTimeout, sessionDatabase = null,
 } = {}) {
     const sockets = new Set();
     const rooms = new Map();
@@ -111,6 +112,27 @@ export function createRoomManager({
             if (waitingFor.length > 0) view.legalActions = NO_ACTIONS;
             send(seat.socket, SERVER_MESSAGES.SNAPSHOT, { roomId: room.id, roundId: room.roundId, ...view, waitingFor });
         });
+        if (room.demo) scheduleDemoStep(room);
+    }
+
+    function scheduleDemoStep(room) {
+        if (room.demoTimer || !room.round || room.round.phase === 'over' || isPaused(room)) return;
+        room.demoTimer = setTimer(() => {
+            room.demoTimer = null;
+            if (rooms.get(room.id) !== room || !room.round || isPaused(room)) return;
+            if (playDemoBots(room.round)) broadcastSnapshots(room);
+        }, DEMO_STEP_MS);
+        room.demoTimer?.unref?.();
+    }
+
+    // Closes a room with no human players left. Demo bots have no browser, so they do not count.
+    function closeIfNoPlayers(room) {
+        if (!room.seats.every((seat) => seat === null || seat.socket?.isBot)) return false;
+        room.seats.fill(null);
+        recordSession(room);
+        clearTimer(room.demoTimer);
+        rooms.delete(room.id);
+        return true;
     }
 
     function membershipOf(socket) {
@@ -146,15 +168,55 @@ export function createRoomManager({
         send(socket, SERVER_MESSAGES.ROOM_LIST, { rooms: roomSummaries() });
     }
 
-    function createRoom(socket, name) {
-        if (membershipBySocket.has(socket)) throw new RoomError('already in a room');
+    function openRoom() {
         const room = { id: String(nextRoomId++), seats: Array(SEAT_COUNT).fill(null) };
         room.session = {
             id: randomUUID(), roomCode: room.id, startedAt: new Date(now()).toISOString(),
             endedAt: null, endReason: null, participants: [], rounds: [],
         };
         rooms.set(room.id, room);
-        takeSeat(socket, room, name);
+        return room;
+    }
+
+    function createRoom(socket, name) {
+        if (membershipBySocket.has(socket)) throw new RoomError('already in a room');
+        takeSeat(socket, openRoom(), name);
+    }
+
+    // A private room where this player (seat 0) plays the scripted demo round against
+    // three bots. It starts at once and never appears in the room list.
+    function createDemoRoom(socket, name) {
+        if (membershipBySocket.has(socket)) throw new RoomError('already in a room');
+        const room = openRoom();
+        room.demo = true;
+        // Bots take seats 1–3 first so the demo round only starts once the presenter sits.
+        DEMO_BOT_NAMES.forEach((botName, index) => {
+            const seat = index + 1;
+            room.seats[seat] = {
+                participantId: randomUUID(), socket: { isBot: true, readyState: 1, send() {} }, name: botName,
+                ready: true, token: randomUUID(), reconnectDeadline: null, holdTimer: null,
+            };
+            room.session.participants.push({
+                id: room.seats[seat].participantId, playerId: null, seat, name: botName,
+                joinedAt: new Date(now()).toISOString(), connected: true, leftAt: null,
+            });
+        });
+        room.roundId = randomUUID();
+        room.actionResults = new Map();
+        room.round = createDemo({ onChange: () => broadcastSnapshots(room) });
+        // takeSeat refuses rooms with a round, so seat the presenter directly.
+        const player = {
+            participantId: randomUUID(), socket, name: cleanName(name, 0), ready: true,
+            token: randomUUID(), reconnectDeadline: null, holdTimer: null,
+        };
+        room.seats[0] = player;
+        room.session.participants.push({
+            id: player.participantId, playerId: socket.playerId ?? null, seat: 0, name: player.name,
+            joinedAt: new Date(now()).toISOString(), connected: true, leftAt: null,
+        });
+        membershipBySocket.set(socket, { room, seat: 0 });
+        broadcastRoomState(room);
+        broadcastSnapshots(room);
     }
 
     function joinRoom(socket, roomId, name) {
@@ -190,8 +252,7 @@ export function createRoomManager({
         membershipBySocket.delete(socket);
         recordSession(room);
         // Held seats keep the room alive until they reconnect or expire.
-        if (room.seats.every((s) => s === null)) rooms.delete(room.id);
-        else {
+        if (!closeIfNoPlayers(room)) {
             broadcastRoomState(room);
             if (room.round) broadcastSnapshots(room);
         }
@@ -264,8 +325,7 @@ export function createRoomManager({
         room.roundId = null;
         room.actionResults = null;
         for (const seat of room.seats) if (seat) seat.ready = false;
-        if (room.seats.every((seat) => seat === null)) rooms.delete(room.id);
-        else {
+        if (!closeIfNoPlayers(room)) {
             const names = departed.map((seat) => seat.name).join(', ');
             broadcastRoomState(room, `${names} did not reconnect, so the round ended.`);
         }
@@ -295,7 +355,8 @@ export function createRoomManager({
     }
 
     return {
-        addConnection, removeConnection, listRooms, createRoom, joinRoom, resumeSeat, setReady, leaveRoom, playerAction,
+        addConnection, removeConnection, listRooms, createRoom, createDemoRoom, joinRoom, resumeSeat, setReady, leaveRoom,
+        playerAction,
     };
 }
 

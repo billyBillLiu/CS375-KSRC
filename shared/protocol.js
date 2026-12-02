@@ -2,11 +2,14 @@
 
 export const SEAT_COUNT = 4;
 export const MAX_NAME_LENGTH = 20;
+// How long a disconnected player's seat is held during a round before it ends.
+export const RECONNECT_HOLD_MS = 30000;
 
 export const CLIENT_MESSAGES = Object.freeze({
     IDENTIFY: 'identify',        // { token? }, anonymous tab identity before joining rooms
     LIST_ROOMS: 'listRooms',    // {}
     CREATE_ROOM: 'createRoom',  // { name }
+    CREATE_DEMO: 'createDemo',  // { name }, a private scripted round against three bots
     JOIN_ROOM: 'joinRoom',      // { roomId, name }
     RESUME_SEAT: 'resumeSeat',  // { roomId, token }, reclaims a held seat after a dropped connection
     READY: 'ready',             // { ready: boolean }

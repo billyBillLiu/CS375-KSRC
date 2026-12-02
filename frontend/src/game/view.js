@@ -1,3 +1,5 @@
+import { RECONNECT_HOLD_MS } from '../../../shared/protocol.js';
+
 function mapTile(tile) {
     return tile && { id: tile.id, identity: tile.tileId };
 }
@@ -77,4 +79,70 @@ export function findDrawnSpecialIds(previous, next) {
     const previousIds = new Set(previous.players[next.viewerSeat].specials.map((tile) => tile.id));
     const added = next.players[next.viewerSeat].specials.filter((tile) => !previousIds.has(tile.id));
     return [...(previous.drawnSpecialIds ?? []), ...added.map((tile) => tile.id)];
+}
+
+// The reconnect countdown shown during a paused round, or null when no seat is held.
+// Times: serverNow is the server's clock; clientNow and connectionLostAt are this browser's.
+export function createReconnectNotice({ viewerSeat, isConnected, waitingFor, serverNow, clientNow, connectionLostAt }) {
+    if (!isConnected) {
+        // Our own deadline is unknown while offline, so count from when the socket closed.
+        const remaining = connectionLostAt + RECONNECT_HOLD_MS - clientNow;
+        const footer = remaining > 0 ? 'Your seat is held until the timer runs out.'
+            : 'The round may have ended. Still trying to reconnect…';
+        return reconnectNotice('Connection Lost', 'Reconnecting to the table…', footer, remaining, viewerSeat);
+    }
+    if (waitingFor.length === 0) return null;
+    const first = waitingFor.reduce((soonest, seat) => (seat.reconnectDeadline < soonest.reconnectDeadline ? seat : soonest));
+    const names = waitingFor.map((seat) => seat.name).join(', ');
+    return reconnectNotice(waitingFor.length === 1 ? 'Player Disconnected' : 'Players Disconnected',
+        `Waiting for ${names} to reconnect…`, 'Everyone returns to the room if the timer runs out.',
+        first.reconnectDeadline - serverNow, first.seat);
+}
+
+function reconnectNotice(title, message, footer, remainingMs, seat) {
+    const remaining = Math.max(0, remainingMs);
+    return {
+        title, message, footer,
+        seconds: Math.ceil(remaining / 1000),
+        fraction: remaining / RECONNECT_HOLD_MS,
+        seatNumber: seat + 1,
+    };
+}
+
+// What the end screen shows once a round is over. seatNames come from the room state,
+// since snapshots identify players only by seat.
+export function createRoundResult(snapshot, seatNames = []) {
+    const base = { roundId: snapshot.roundId, endReason: snapshot.endReason };
+    if (snapshot.winner === null || !snapshot.score) return { ...base, kind: 'noWinner' };
+    const winner = snapshot.players[snapshot.winner];
+    const byRank = (a, b) => handOrder(a) - handOrder(b);
+    return {
+        ...base,
+        kind: 'win',
+        winnerName: seatNames[snapshot.winner] ?? `Seat ${snapshot.winner + 1}`,
+        isViewer: snapshot.winner === snapshot.you,
+        selfDraw: snapshot.endReason === 'self_draw',
+        // Concealed groups keep the server's tile order, so a Gold tile stays in the slot it fills.
+        groups: (snapshot.revealedWinnerGroups ?? [{ kind: 'hand', tiles: snapshot.revealedWinnerHand ?? [] }])
+            .map((group) => ({ kind: group.kind, tiles: group.tiles.map(mapTile) })),
+        melds: winner.melds.map((meld) => ({ kind: meld.kind, tiles: meld.tiles.map(mapTile).sort(byRank) })),
+        specials: winner.specials.map(mapTile),
+        goldIdentity: snapshot.gold?.tileId ?? null,
+        score: snapshot.score,
+    };
+}
+
+export const RANK_SPIN_MS = 2600;
+
+// The slot-reel rank: it starts several places below the player's spot and rolls
+// up to it, overshooting slightly before settling like a reel clicking into place.
+export function rankReelStart(rank, entries) {
+    return rank + Math.max(6, entries - rank + 1);
+}
+
+export function rankReelValue(start, rank, elapsedMs) {
+    const t = Math.min(1, Math.max(0, elapsedMs / RANK_SPIN_MS));
+    const overshoot = 1.2;
+    const eased = 1 + (overshoot + 1) * (t - 1) ** 3 + overshoot * (t - 1) ** 2;
+    return Math.max(1, start + (rank - start) * eased);
 }
