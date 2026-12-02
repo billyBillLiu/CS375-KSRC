@@ -53,8 +53,9 @@ const server = createServer(async (request, response) => {
         }
         try {
             const saved = await sessionDatabase.scoreSaved(roundId);
+            const standings = saved ? await sessionDatabase.standings(roundId) : null;
             response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-            response.end(JSON.stringify({ saved }));
+            response.end(JSON.stringify({ saved, standings }));
         } catch {
             response.writeHead(503);
             response.end('Score status unavailable');

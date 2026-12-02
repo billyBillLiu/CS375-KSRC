@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { canWinWithTile, findChiTiles, getBestClaim, isWinningHand } from '../src/game/rules.js';
+import { canWinWithTile, findChiTiles, getBestClaim, isWinningHand, winningGroupPoints, winningGroups } from '../src/game/rules.js';
 import { buildWall } from '../src/game/tiles.js';
 import { createRoundState } from '../src/game/state.js';
 import { createRound, discard } from '../src/game/engine.js';
@@ -310,4 +310,52 @@ test('a real discard exposes claims without changing hands or transferring any t
     claim.tiles.pop();
     assert.deepEqual(state, before);
     assert.equal(getBestClaim(state, 1).tiles.length, 2);
+});
+
+// A valid group, with any Gold tile standing in exactly the face its slot needs.
+function assertValidGroup({ kind, tiles }, goldFace) {
+    const faces = tiles.map((tile) => (tile.tileId === goldFace ? null : tile.tileId));
+    const naturals = faces.filter((face) => face !== null);
+    if (kind === 'pair' || kind === 'triplet') {
+        assert.equal(tiles.length, kind === 'pair' ? 2 : 3);
+        assert.ok(naturals.every((face) => face === naturals[0]), `${kind} faces match`);
+        return;
+    }
+    assert.equal(kind, 'run');
+    assert.equal(tiles.length, 3);
+    const firstNatural = faces.findIndex((face) => face !== null);
+    const suit = faces[firstNatural].slice(1);
+    const start = Number(faces[firstNatural][0]) - firstNatural;
+    faces.forEach((face, index) => {
+        if (face !== null) assert.equal(face, `${start + index}${suit}`, 'run reads in order');
+    });
+}
+
+test('a winning hand splits into its pair and melds, matching the scored points', () => {
+    const hands = [
+        ['1WAN 2WAN 3WAN 4WAN 5WAN 6WAN 2TAO 2TAO 2TAO 4TAO 5TAO 6TAO 7BIN 8BIN 9BIN 5BIN 5BIN', null],
+        ['1WAN 9TAO 3WAN 4WAN 5WAN 6WAN 2TAO 2TAO 2TAO 4TAO 5TAO 6TAO 7BIN 8BIN 9BIN 5BIN 5BIN', '9TAO'],
+        ['1WAN 1WAN 1WAN 2WAN 3WAN 4WAN 9TAO 9TAO 5BIN 6BIN 7BIN 7BIN 8BIN 9BIN 2TAO 3TAO 4TAO', '9TAO'],
+    ];
+    for (const [faces, goldFace] of hands) {
+        const player = { concealed: buildWall(faces.split(' ')), melds: [] };
+        const gold = goldFace ? buildWall([goldFace])[0] : null;
+        const groups = winningGroups(player, gold);
+        assert.deepEqual(groups.map((group) => group.kind).filter((kind) => kind === 'pair'), ['pair']);
+        assert.equal(groups.length, 6);
+        groups.forEach((group) => assertValidGroup(group, goldFace));
+        const used = groups.flatMap((group) => group.tiles.map((tile) => tile.id)).sort();
+        assert.deepEqual(used, player.concealed.map((tile) => tile.id).sort());
+        const points = groups.reduce((sum, group) => sum + ({ pair: 0, run: 1, triplet: 2 })[group.kind], 0);
+        assert.equal(points, winningGroupPoints(player, gold));
+    }
+});
+
+test('locked melds shrink the concealed groups and non-winning hands have no split', () => {
+    const player = {
+        concealed: buildWall('2TAO 3TAO 4TAO 5BIN 5BIN'.split(' ')),
+        melds: [{}, {}, {}, {}],
+    };
+    assert.deepEqual(winningGroups(player).map((group) => group.kind), ['run', 'pair']);
+    assert.equal(winningGroups({ concealed: buildWall('2TAO 3TAO 5TAO 5BIN 6BIN'.split(' ')), melds: [{}, {}, {}, {}] }), null);
 });

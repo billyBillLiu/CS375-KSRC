@@ -1,4 +1,6 @@
-export function createLeaderboard(root, resultRoot) {
+// onStandings(roundId, status, standings) reports the winner's leaderboard place for the
+// end screen: status is 'saved' (with standings) or 'unavailable' once checks give up.
+export function createLeaderboard(root, resultRoot, { onStandings = () => {} } = {}) {
     const message = root.querySelector('.leaderboard-status');
     const body = root.querySelector('tbody');
     const periodButtons = [...root.querySelectorAll('[data-period]')];
@@ -44,11 +46,12 @@ export function createLeaderboard(root, resultRoot) {
         try {
             const response = await fetch(`/api/score-status?roundId=${encodeURIComponent(checkedRound)}`);
             if (!response.ok) throw new Error('Status unavailable');
-            const { saved } = await response.json();
+            const { saved, standings } = await response.json();
             if (roundId !== checkedRound) return;
             if (saved) {
                 saveStatus.textContent = 'Winning score saved.';
                 checkButton.hidden = true;
+                onStandings(checkedRound, 'saved', standings);
                 refresh();
                 return;
             }
@@ -59,6 +62,7 @@ export function createLeaderboard(root, resultRoot) {
         }
         checkButton.hidden = false;
         if (attempt < 4) saveTimer = setTimeout(() => checkSaved(attempt + 1), 1500);
+        else onStandings(checkedRound, 'unavailable', null);
     }
 
     for (const button of periodButtons) {
@@ -77,12 +81,12 @@ export function createLeaderboard(root, resultRoot) {
             resultRoot.hidden = false;
             const score = snapshot.score;
             resultRoot.querySelector('.score-heading').textContent = score
-                ? `Seat ${snapshot.winner}${snapshot.you === snapshot.winner ? ' (you)' : ''} wins — ${score.total} points`
-                : snapshot.endReason === 'wall_exhausted' ? 'Wall exhausted — no score awarded' : 'Round ended — no score awarded';
+                ? `Seat ${snapshot.winner}${snapshot.you === snapshot.winner ? ' (you)' : ''} wins with ${score.total} points`
+                : snapshot.endReason === 'wall_exhausted' ? 'Wall exhausted, no score awarded' : 'Round ended, no score awarded';
             resultRoot.querySelector('.score-breakdown').textContent = score
                 ? `${score.runs} runs × 1 + ${score.triplets} triplets × 2 + ${score.kongs} Kongs × 4 = ${score.basePoints}. `
                     + `${score.specials} specials: ×${score.specialMultiplier}. `
-                    + `${score.winMultiplier === 2 ? 'Self-draw' : 'Discard win'}: ×${score.winMultiplier}. Only the winner scores.`
+                    + `${score.winMultiplier === 2 ? 'Self draw' : 'Discard win'}: ×${score.winMultiplier}. Only the winner scores.`
                 : '';
             resultRoot.querySelector('.winning-hand').textContent = snapshot.revealedWinnerHand
                 ? `Winning concealed hand: ${snapshot.revealedWinnerHand.map((tile) => tile.tileId).join(', ')}` : '';

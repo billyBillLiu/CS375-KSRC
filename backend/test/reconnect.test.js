@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CLAIM_WINDOW_MS, createRound, discard, pauseRound, resumeRound } from '../src/game/engine.js';
 import { buildWall } from '../src/game/tiles.js';
-import { RECONNECT_HOLD_MS, createRoomManager } from '../src/rooms/manager.js';
-import { SERVER_MESSAGES } from '../../shared/protocol.js';
+import { createRoomManager } from '../src/rooms/manager.js';
+import { RECONNECT_HOLD_MS, SERVER_MESSAGES } from '../../shared/protocol.js';
 
 function fakeSocket() {
     const sent = [];

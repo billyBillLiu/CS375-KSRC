@@ -133,3 +133,33 @@ export function showSamplePreview(parent, renderer) {
     select.addEventListener('change', updateView);
     updateView();
 }
+
+// A finished-round snapshot for the ?results preview: a self-drawn win with two
+// melds, three specials and one Gold tile in the concealed hand.
+export function makeFinishedSnapshot() {
+    let nextId = 0;
+    const tile = (tileId) => ({ id: `result-${nextId++}`, tileId });
+    const players = [0, 1, 2, 3].map((seat) => ({
+        seat, concealedCount: 0, melds: [], specials: [], discards: [],
+    }));
+    players[1].melds = [
+        { id: 1, kind: 'peng', fromSeat: 0, tiles: ['7BIN', '7BIN', '7BIN'].map(tile) },
+        { id: 2, kind: 'chi', fromSeat: 0, tiles: ['4TAO', '3TAO', '5TAO'].map(tile) },
+    ];
+    players[1].specials = ['FLO_2', 'SZN_SUM', 'DRGN_RED'].map(tile);
+    // The concealed hand as the server splits it; the Gold 9WAN completes the pair.
+    const revealedWinnerGroups = [
+        { kind: 'run', tiles: ['1WAN', '2WAN', '3WAN'].map(tile) },
+        { kind: 'triplet', tiles: ['5WAN', '5WAN', '5WAN'].map(tile) },
+        { kind: 'run', tiles: ['2BIN', '3BIN', '4BIN'].map(tile) },
+        { kind: 'pair', tiles: ['8TAO', '9WAN'].map(tile) },
+    ];
+    return {
+        roundId: 'preview-round', you: 0, winner: 1, endReason: 'self_draw', phase: 'over',
+        gold: tile('9WAN'),
+        players,
+        revealedWinnerGroups,
+        revealedWinnerHand: revealedWinnerGroups.flatMap((group) => group.tiles),
+        score: { runs: 4, triplets: 2, kongs: 0, specials: 3, basePoints: 8, specialMultiplier: 2.5, winMultiplier: 2, total: 40 },
+    };
+}

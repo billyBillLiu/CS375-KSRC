@@ -28,6 +28,8 @@ function route(rooms, socket, { type, payload }) {
             return rooms.listRooms(socket);
         case CLIENT_MESSAGES.CREATE_ROOM:
             return rooms.createRoom(socket, payload.name);
+        case CLIENT_MESSAGES.CREATE_DEMO:
+            return rooms.createDemoRoom(socket, payload.name);
         case CLIENT_MESSAGES.JOIN_ROOM:
             return rooms.joinRoom(socket, payload.roomId, payload.name);
         case CLIENT_MESSAGES.RESUME_SEAT:

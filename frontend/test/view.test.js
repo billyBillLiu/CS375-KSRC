@@ -156,3 +156,67 @@ test('the dealer\'s extra opening tile is marked on the first snapshot and dropp
     assert.equal(findDrawnTileId(null, { ...opening, viewerSeat: 1 }), null);
     assert.equal(findDrawnTileId(opening, { ...opening, phase: 'claims', openingTileId: null }), null);
 });
+
+test('the reconnect notice counts down to the earliest held seat and to our own lost connection', async () => {
+    const { createReconnectNotice } = await import('../src/game/view.js');
+    const base = { viewerSeat: 0, isConnected: true, waitingFor: [], serverNow: 1000, clientNow: 0, connectionLostAt: null };
+    assert.equal(createReconnectNotice(base), null);
+
+    const waiting = createReconnectNotice({ ...base, waitingFor: [
+        { seat: 2, name: 'C', reconnectDeadline: 31000 },
+        { seat: 1, name: 'B', reconnectDeadline: 16000 },
+    ] });
+    assert.equal(waiting.seconds, 15);
+    assert.equal(waiting.fraction, 0.5);
+    assert.equal(waiting.seatNumber, 2);
+    assert.match(waiting.message, /C, B/);
+
+    const offline = createReconnectNotice({ ...base, isConnected: false, connectionLostAt: 5000, clientNow: 25500 });
+    assert.equal(offline.title, 'Connection Lost');
+    assert.equal(offline.seconds, 10);
+    const expired = createReconnectNotice({ ...base, isConnected: false, connectionLostAt: 0, clientNow: 60000 });
+    assert.equal(expired.seconds, 0);
+    assert.equal(expired.fraction, 0);
+});
+
+test('the end screen names the winner and shows their sorted hand, melds, specials and score', async () => {
+    const { createRoundResult } = await import('../src/game/view.js');
+    const { makeFinishedSnapshot } = await import('../src/dev/fixtures.js');
+    const snapshot = makeFinishedSnapshot();
+    const result = createRoundResult(snapshot, ['Ana', 'Bo', 'Cy', 'Di']);
+    assert.equal(result.kind, 'win');
+    assert.equal(result.winnerName, 'Bo');
+    assert.equal(result.isViewer, false);
+    assert.equal(result.selfDraw, true);
+    assert.deepEqual(result.melds[1].tiles.map((tile) => tile.identity), ['3TAO', '4TAO', '5TAO']);
+    assert.equal(result.melds[1].kind, 'chi');
+    assert.deepEqual(result.groups.map((group) => group.kind), ['run', 'triplet', 'run', 'pair']);
+    assert.deepEqual(result.groups[3].tiles.map((tile) => tile.identity), ['8TAO', '9WAN'], 'Gold keeps its slot');
+    assert.equal(result.specials.length, 3);
+    assert.equal(result.goldIdentity, '9WAN');
+    assert.equal(result.score.total, 40);
+    assert.equal(createRoundResult({ ...snapshot, winner: 1, you: 1 }, []).winnerName, 'Seat 2');
+
+    const draw = createRoundResult({ ...snapshot, winner: null, score: null, endReason: 'wall_exhausted' });
+    assert.equal(draw.kind, 'noWinner');
+});
+
+test('the rank reel rolls from below the player\'s spot, overshoots briefly and lands on it', async () => {
+    const { RANK_SPIN_MS, rankReelStart, rankReelValue } = await import('../src/game/view.js');
+    const start = rankReelStart(3, 14);
+    assert.equal(start, 15);
+    assert.ok(Math.abs(rankReelValue(start, 3, 0) - start) < 1e-9);
+    let previous = start;
+    let lowest = start;
+    for (let elapsed = 100; elapsed <= RANK_SPIN_MS; elapsed += 100) {
+        const value = rankReelValue(start, 3, elapsed);
+        lowest = Math.min(lowest, value);
+        if (elapsed < RANK_SPIN_MS * 0.6) assert.ok(value < previous, 'the reel keeps rolling toward the spot');
+        previous = value;
+    }
+    assert.ok(lowest < 3, 'it overshoots past the spot');
+    assert.equal(rankReelValue(start, 3, RANK_SPIN_MS), 3);
+    assert.equal(rankReelValue(start, 3, RANK_SPIN_MS * 5), 3);
+    assert.ok(rankReelValue(rankReelStart(1, 1), 1, RANK_SPIN_MS * 0.9) >= 1, 'rank 1 never shows #0');
+    assert.equal(rankReelStart(1, 1), 7);
+});

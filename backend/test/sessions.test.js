@@ -211,6 +211,14 @@ test('PostgreSQL keeps one winner score, tab identities and calendar leaderboard
             .entries.map((entry) => entry.score), [20, 16, 7.5]);
         assert.deepEqual((await database.leaderboard('daily', new Date('2026-11-04T12:00:00Z'))).entries, []);
         assert.equal((await database.leaderboard('daily', new Date('2026-11-01T12:00:00Z'))).entries[0].score, 99);
+        // Carol's only hand is third that day; Alice's 10 sits behind her own earlier 16.
+        assert.deepEqual(await database.standings(records[2].rounds[0].id), {
+            daily: { rank: 3, entries: 3, bestScore: 7.5, isPersonalBest: true },
+            weekly: { rank: 3, entries: 3, bestScore: 7.5, isPersonalBest: true },
+        });
+        const aliceDaily = (await database.standings(records[0].rounds[0].id)).daily;
+        assert.deepEqual(aliceDaily, { rank: 1, entries: 3, bestScore: 16, isPersonalBest: false });
+        assert.equal(await database.standings(records.at(-1).rounds[0].id), null);
         await assert.rejects(database.leaderboard('monthly'), /Invalid/);
 
         // Spring-forward day ends after 23 hours, not 24.

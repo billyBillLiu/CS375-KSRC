@@ -6,7 +6,7 @@ import { TABLE_HEIGHT, TABLE_WIDTH } from './layout.js';
 const PANEL = { x: 72, y: 30, w: 240, h: 164 };
 const MAX_LISTED_ROOMS = 4;
 
-const COLORS = {
+export const COLORS = {
     wash: 'rgb(24 6 4 / 55%)',
     panel: '#4d1712',
     panelEdge: '#8a5a1e',
@@ -26,7 +26,7 @@ const COLORS = {
     error: '#ffb59c',
 };
 
-function text(value, x, y, options = {}) {
+export function text(value, x, y, options = {}) {
     return { type: 'text', text: value, x, y, size: 6, align: 'center', color: COLORS.cream, ...options };
 }
 
@@ -135,17 +135,46 @@ export function drawMenu(context, atlas, menu) {
 }
 
 // A notice strip across the middle of the table, such as a reconnect countdown.
-export function drawBanner(context, message) {
+// notice: { title, message, footer, seconds, fraction (1 → 0 as the hold runs out), seatNumber }
+export function drawReconnectNotice(context, atlas, notice) {
+    const panel = { x: 92, y: 50, w: 200, h: 114 };
+    const bar = { x: 112, y: 134, w: 160, h: 6 };
+    const urgent = notice.seconds <= 10;
     context.save();
     context.fillStyle = COLORS.wash;
     context.fillRect(0, 0, TABLE_WIDTH, TABLE_HEIGHT);
-    drawFrame(context, 92, 94, 200, 28, COLORS.panel, COLORS.gold);
-    drawText(context, text(message, 192, 108.5, { size: 8, bold: true, color: COLORS.goldText, maxWidth: 190 }));
+    drawFrame(context, panel.x, panel.y, panel.w, panel.h, COLORS.panel, COLORS.gold);
+    drawText(context, text(notice.title, 192, 66, { size: 11, bold: true, color: COLORS.goldText, shadow: true }));
+    drawText(context, text(notice.message, 192, 80, { size: 7, maxWidth: 180 }));
+
+    // The absent seat's flower tile, faded like an empty seat card, flanks the countdown.
+    context.globalAlpha = 0.5;
+    drawTile(context, atlas, `FLO_${notice.seatNumber}`, 140, 106, 0.75);
+    drawTile(context, atlas, `FLO_${notice.seatNumber}`, 244, 106, 0.75);
+    context.globalAlpha = 1;
+    drawText(context, text(String(notice.seconds), 192, 104,
+        { size: 22, bold: true, color: urgent ? COLORS.error : COLORS.goldText, shadow: true }));
+    drawText(context, text(notice.seconds === 1 ? 'second' : 'seconds', 192, 122, { size: 5.5, color: COLORS.muted }));
+
+    // A draining gold bar, like the table trim, that turns red for the last ten seconds.
+    context.fillStyle = COLORS.outline;
+    context.fillRect(bar.x - 1, bar.y - 1, bar.w + 2, bar.h + 2);
+    context.fillStyle = COLORS.fieldFill;
+    context.fillRect(bar.x, bar.y, bar.w, bar.h);
+    const filled = bar.w * Math.min(1, Math.max(0, notice.fraction));
+    context.fillStyle = urgent ? COLORS.error : COLORS.gold;
+    context.fillRect(bar.x, bar.y, filled, bar.h);
+    context.fillStyle = COLORS.creamHighlight;
+    context.globalAlpha = 0.5;
+    context.fillRect(bar.x, bar.y, filled, 1);
+    context.globalAlpha = 1;
+
+    drawText(context, text(notice.footer, 192, 153, { size: 5.5, color: COLORS.muted, maxWidth: 184 }));
     context.restore();
 }
 
 // A gold double border like the table's trim.
-function drawFrame(context, x, y, w, h, fill, edge) {
+export function drawFrame(context, x, y, w, h, fill, edge) {
     context.fillStyle = edge;
     context.fillRect(x - 2, y - 2, w + 4, h + 4);
     context.fillStyle = COLORS.panelEdge;
@@ -155,7 +184,7 @@ function drawFrame(context, x, y, w, h, fill, edge) {
 }
 
 // Buttons look like face-up tiles: a cream face over the green tile back.
-function drawButton(context, item, highlighted) {
+export function drawButton(context, item, highlighted) {
     const { x, y, w, h, disabled } = item;
     const edge = 3;
     context.fillStyle = COLORS.outline;
@@ -221,7 +250,7 @@ function drawSeat(context, atlas, { x, y, w, h, seatNumber, seat, isYou }) {
         { size: 5.5, color: seat.ready ? COLORS.ready : COLORS.muted }));
 }
 
-function drawTile(context, atlas, identity, x, y, scale) {
+export function drawTile(context, atlas, identity, x, y, scale) {
     context.save();
     context.translate(x, y);
     context.scale(scale, scale);
@@ -239,7 +268,7 @@ function setFont(context, size, bold) {
     context.font = `${bold ? 'bold ' : ''}${size}px Georgia, 'Times New Roman', serif`;
 }
 
-function drawText(context, { text: value, x, y, size, align, color, bold = false, shadow = false, maxWidth }) {
+export function drawText(context, { text: value, x, y, size, align, color, bold = false, shadow = false, maxWidth }) {
     setFont(context, size, bold);
     context.textAlign = align;
     context.textBaseline = 'middle';

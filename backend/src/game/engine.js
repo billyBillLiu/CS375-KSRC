@@ -11,9 +11,12 @@ const SYSTEM_CLOCK = { now: () => Date.now(), setTimeout, clearTimeout };
 const roundRuntime = new WeakMap();
 
 // Explicit walls contain face strings in front-to-back order and are never shuffled.
-export function createRound({ wall, random = Math.random, clock = SYSTEM_CLOCK, onChange = () => {} } = {}) {
+// claimWindowMs lengthens the claim window for the scripted demo; real games use the default.
+export function createRound({
+    wall, random = Math.random, clock = SYSTEM_CLOCK, onChange = () => {}, claimWindowMs = CLAIM_WINDOW_MS,
+} = {}) {
     const state = createRoundState({ wall });
-    roundRuntime.set(state, { clock, onChange, timer: null });
+    roundRuntime.set(state, { clock, onChange, timer: null, claimWindowMs });
     if (wall === undefined) shuffleWall(state.wall, random);
 
     for (let packet = 0; packet < 4; packet++) {
@@ -184,7 +187,7 @@ function settlePendingDiscard(state) {
 
 function getRuntime(state) {
     if (!roundRuntime.has(state)) {
-        roundRuntime.set(state, { clock: SYSTEM_CLOCK, onChange: () => {}, timer: null });
+        roundRuntime.set(state, { clock: SYSTEM_CLOCK, onChange: () => {}, timer: null, claimWindowMs: CLAIM_WINDOW_MS });
     }
     return roundRuntime.get(state);
 }
@@ -202,10 +205,22 @@ function openClaimWindow(state) {
     const runtime = getRuntime(state);
     state.claimWindow = {
         id: randomUUID(),
-        deadline: runtime.clock.now() + CLAIM_WINDOW_MS,
+        deadline: runtime.clock.now() + runtime.claimWindowMs,
         choices: Array(state.players.length).fill(null),
     };
-    scheduleClaimExpiry(state, CLAIM_WINDOW_MS);
+    scheduleClaimExpiry(state, runtime.claimWindowMs);
+}
+
+// Resolves the window once every seat but the discarder has chosen; no later choice
+// could change the result, so the demo need not wait out the deadline.
+export function resolveClaimsIfAllResponded(state) {
+    const window = state.claimWindow;
+    if (state.phase !== 'claims' || !window) return false;
+    const discarder = state.pendingDiscard.fromSeat;
+    if (!window.choices.every((choice, seat) => seat === discarder || choice !== null)) return false;
+    window.deadline = getRuntime(state).clock.now();
+    resolveClaims(state, window.id);
+    return true;
 }
 
 function scheduleClaimExpiry(state, delay) {
