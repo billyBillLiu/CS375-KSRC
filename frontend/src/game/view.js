@@ -41,6 +41,7 @@ export function createTableView(snapshot) {
         retainedChi: snapshot.retainedChi,
         legalActions: snapshot.legalActions,
         openingTileId: snapshot.openingTileId ?? null,
+        demoHintTileId: snapshot.demoHintTileId ?? null,
         players: snapshot.players.map(player => ({
             seat: player.seat,
             concealedCount: player.concealedCount,

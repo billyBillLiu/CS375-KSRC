@@ -57,6 +57,13 @@ export async function initializeRenderer(canvas) {
                     drawSprite(context, atlas, sprite, 0, 0);
                     if (isLocal && !isMeld && tile.id === view.drawnTileId) outlineHandTile('#7fd4ff');
                     if (isLocal && !isMeld && tile.id === view.selectedTileId) outlineHandTile('#ffd34d');
+                    // The demo's next scripted discard gets one pixel of the tile's own corner
+                    // shading, bottom right of the face: visible to the presenter, not an audience.
+                    // Sprite pixel (17, 24) is blank face on all three scripted discards.
+                    if (isLocal && !isMeld && tile.id === view.demoHintTileId) {
+                        context.fillStyle = '#c0a96a';
+                        context.fillRect(17 - HAND_TILE_WIDTH / 2, 24 - HAND_TILE_HEIGHT / 2, 1, 1);
+                    }
                     context.restore();
                 });
                 const discards = piles.find(pile => pile.seat === player.seat).tiles.slice(-DISCARD_CAPACITY);

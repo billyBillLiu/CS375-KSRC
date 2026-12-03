@@ -6,7 +6,8 @@ const NAME_STORAGE_KEY = 'mahjong-player-name';
 // Lobby state for the Canvas menu (home, join and room screens). Typing goes to
 // visually hidden inputs so native keyboards, IME and autofill still work.
 // Every screen is redrawn from the latest server message, so all windows agree.
-export function createLobby({ canvas, nameInput, codeInput, send, onChange }) {
+// In demo mode, Create room opens a private room that bots fill instead.
+export function createLobby({ canvas, nameInput, codeInput, send, onChange, demo = false }) {
     const state = {
         visible: true,
         screen: 'home',
@@ -79,7 +80,7 @@ export function createLobby({ canvas, nameInput, codeInput, send, onChange }) {
         if (!item || item.disabled) return;
         if (id === 'create') {
             setMessage('');
-            send(CLIENT_MESSAGES.CREATE_ROOM, { name: nameInput.value });
+            send(demo ? CLIENT_MESSAGES.CREATE_DEMO : CLIENT_MESSAGES.CREATE_ROOM, { name: nameInput.value });
         } else if (id === 'openJoin') {
             showScreen('join');
             send(CLIENT_MESSAGES.LIST_ROOMS);

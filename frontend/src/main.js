@@ -149,6 +149,7 @@ const lobby = createLobby({
     codeInput: document.querySelector('#room-code'),
     send: (type, payload) => connection.send(type, payload),
     onChange: (menu) => renderer?.setMenu(menu),
+    demo: params.has('demo'),
 });
 if (samplePreview || params.has('atlas')) lobby.hide();
 
@@ -178,12 +179,6 @@ let connectionLostAt = null; // set on the first close, kept through retries
 
 function enterRoomFromUrl() {
     const roomId = roomInUrl();
-    // /?demo starts a private scripted round against bots; once it starts, the URL
-    // also gains ?room=, so a reload resumes that round instead of starting another.
-    if (!roomId && params.has('demo')) {
-        connection.send(CLIENT_MESSAGES.CREATE_DEMO, { name: document.querySelector('#player-name').value });
-        return;
-    }
     if (!roomId) {
         connection.send(CLIENT_MESSAGES.LIST_ROOMS);
         return;
