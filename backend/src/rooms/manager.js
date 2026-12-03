@@ -3,7 +3,9 @@ import {
     abandonRound, claimRetainedChi, createRound, discard, drawBack, drawFront, pauseRound, resumeRound, submitClaim,
 } from '../game/engine.js';
 import { createGameView } from '../game/view.js';
-import { DEMO_BOT_NAMES, createDemoRound, playDemoBots } from '../game/demo.js';
+import {
+    DEMO_BOT_NAMES, DEMO_PRESENTER_SEAT, createDemoRound, findDemoDiscardHint, playDemoBots,
+} from '../game/demo.js';
 import { MAX_NAME_LENGTH, RECONNECT_HOLD_MS, SEAT_COUNT, SERVER_MESSAGES, createMessage } from '../../../shared/protocol.js';
 
 // Pause between demo bot actions so an audience can follow each move.
@@ -67,7 +69,7 @@ export function createRoomManager({
     }
 
     function roomSummaries() {
-        return [...rooms.values()].filter((room) => !room.round).map((room) => ({
+        return [...rooms.values()].filter((room) => !room.round && !room.demo).map((room) => ({
             id: room.id,
             playerNames: room.seats.filter(Boolean).map((seat) => seat.name),
             isFull: !room.seats.includes(null),
@@ -110,6 +112,7 @@ export function createRoomManager({
             if (!seat?.socket) return;
             const view = createGameView(room.round, index, serverNow);
             if (waitingFor.length > 0) view.legalActions = NO_ACTIONS;
+            if (room.demo && index === DEMO_PRESENTER_SEAT) view.demoHintTileId = findDemoDiscardHint(room.round);
             send(seat.socket, SERVER_MESSAGES.SNAPSHOT, { roomId: room.id, roundId: room.roundId, ...view, waitingFor });
         });
         if (room.demo) scheduleDemoStep(room);
@@ -183,15 +186,23 @@ export function createRoomManager({
         takeSeat(socket, openRoom(), name);
     }
 
-    // A private room where this player (seat 0) plays the scripted demo round against
-    // three bots. It starts at once and never appears in the room list.
+    // A private room where this player (seat 0, the scripted presenter seat) is joined
+    // by three bots that ready up one at a time; the scripted round starts once the
+    // presenter is ready too. It never appears in the room list.
     function createDemoRoom(socket, name) {
         if (membershipBySocket.has(socket)) throw new RoomError('already in a room');
         const room = openRoom();
         room.demo = true;
-        // Bots take seats 1–3 first so the demo round only starts once the presenter sits.
-        DEMO_BOT_NAMES.forEach((botName, index) => {
-            const seat = index + 1;
+        takeSeat(socket, room, name);
+        scheduleDemoBotJoin(room);
+    }
+
+    function scheduleDemoBotJoin(room) {
+        room.demoTimer = setTimer(() => {
+            room.demoTimer = null;
+            if (rooms.get(room.id) !== room || room.round) return;
+            const seat = room.seats.indexOf(null);
+            const botName = DEMO_BOT_NAMES[seat - 1];
             room.seats[seat] = {
                 participantId: randomUUID(), socket: { isBot: true, readyState: 1, send() {} }, name: botName,
                 ready: true, token: randomUUID(), reconnectDeadline: null, holdTimer: null,
@@ -200,46 +211,42 @@ export function createRoomManager({
                 id: room.seats[seat].participantId, playerId: null, seat, name: botName,
                 joinedAt: new Date(now()).toISOString(), connected: true, leftAt: null,
             });
-        });
-        room.roundId = randomUUID();
-        room.actionResults = new Map();
-        room.round = createDemo({ onChange: () => broadcastSnapshots(room) });
-        // takeSeat refuses rooms with a round, so seat the presenter directly.
-        const player = {
-            participantId: randomUUID(), socket, name: cleanName(name, 0), ready: true,
-            token: randomUUID(), reconnectDeadline: null, holdTimer: null,
-        };
-        room.seats[0] = player;
-        room.session.participants.push({
-            id: player.participantId, playerId: socket.playerId ?? null, seat: 0, name: player.name,
-            joinedAt: new Date(now()).toISOString(), connected: true, leftAt: null,
-        });
-        membershipBySocket.set(socket, { room, seat: 0 });
-        broadcastRoomState(room);
-        broadcastSnapshots(room);
+            if (room.seats.includes(null)) scheduleDemoBotJoin(room);
+            startRoundIfAllReady(room);
+        }, DEMO_STEP_MS);
+        room.demoTimer?.unref?.();
     }
 
     function joinRoom(socket, roomId, name) {
         const room = rooms.get(String(roomId));
         if (!room) throw new RoomError('no such room');
+        if (room.demo) throw new RoomError('that is a private demo room');
         takeSeat(socket, room, name);
     }
 
-    function setReady(socket, ready) {
-        const { room, seat } = membershipOf(socket);
-        if (room.round) throw new RoomError('round has already started');
-        room.seats[seat].ready = ready === true;
-        if (room.seats.every((player) => player?.ready && sockets.has(player.socket)
-            && (player.socket.readyState === undefined || player.socket.readyState === 1))) {
+    function isPresent(player) {
+        return player.socket?.isBot || (sockets.has(player.socket)
+            && (player.socket.readyState === undefined || player.socket.readyState === 1));
+    }
+
+    function startRoundIfAllReady(room) {
+        if (room.seats.every((player) => player?.ready && isPresent(player))) {
             room.roundId = randomUUID();
             room.actionResults = new Map();
-            room.round = createGame({ onChange: () => broadcastSnapshots(room) });
+            room.round = (room.demo ? createDemo : createGame)({ onChange: () => broadcastSnapshots(room) });
         }
         broadcastRoomState(room);
         if (room.round) {
             broadcastSnapshots(room);
             broadcastRoomList();
         }
+    }
+
+    function setReady(socket, ready) {
+        const { room, seat } = membershipOf(socket);
+        if (room.round) throw new RoomError('round has already started');
+        room.seats[seat].ready = ready === true;
+        startRoundIfAllReady(room);
     }
 
     function leaveRoom(socket) {

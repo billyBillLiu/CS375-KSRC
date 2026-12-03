@@ -15,6 +15,8 @@ export const tiles = {};
 for (const [suitIndex, suit] of ['WAN', 'TAO', 'BIN'].entries()) {
     for (let rank = 1; rank <= 9; rank += 1) {
         const column = rank - 1;
+        // The south revealed sheet has the 6 and 7 Bin faces in each other's columns.
+        const southColumn = suit === 'BIN' && (rank === 6 || rank === 7) ? 12 - rank : column;
         tiles[`${rank}${suit}`] = {
             hand: crop(column * 21, (suitIndex + 1) * 32, 20, 31),
             current: crop(column * 24, 262 + suitIndex * 38, 23, 37),
@@ -23,7 +25,7 @@ for (const [suitIndex, suit] of ['WAN', 'TAO', 'BIN'].entries()) {
             discardLeft: crop(column * 21, 168 + suitIndex * 31, 20, 21),
             discardRight: crop(191 + (8 - column) * 21, 168 + suitIndex * 31, 20, 21),
             revealed: {
-                south: crop(column * 21, (suitIndex + 1) * 32, 20, 31, 'south_revealed'),
+                south: crop(southColumn * 21, (suitIndex + 1) * 32, 20, 31, 'south_revealed'),
                 east: crop((8 - column) * 28, 429 + suitIndex * 17, 27, 16),
                 north: crop(column * 15, 482 + suitIndex * 24, 14, 23),
                 west: crop(column * 28, 377 + suitIndex * 17, 27, 16),

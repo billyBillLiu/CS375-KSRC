@@ -31,6 +31,8 @@ const FRONT_DRAWS = [
     'FLO_2', // seat 0's front draw: a special, so the next draw comes from the back
 ];
 const WINNING_BACK_DRAW = '9TAO';
+// The presenter's scripted discards, one before each claim and one after the last.
+const SCRIPTED_DISCARDS = ['1BIN', '7TAO', '9BIN'];
 
 export function createDemoRound(options = {}) {
     return createRound({ ...options, wall: buildDemoWall(), claimWindowMs: options.claimWindowMs ?? DEMO_CLAIM_WINDOW_MS });
@@ -65,6 +67,16 @@ export function buildDemoWall() {
     const [opening, firstReplacement, secondReplacement] = scripted;
     const back = [WINNING_BACK_DRAW, GOLD, secondReplacement, firstReplacement];
     return [...deal, opening, ...FRONT_DRAWS, ...remaining, ...back];
+}
+
+// The presenter's next scripted discard (a tile ID from their own hand), or null when
+// it is not their discard. Each scripted claim adds a meld, so the meld count says
+// how far through the script they are.
+export function findDemoDiscardHint(state, presenterSeat = DEMO_PRESENTER_SEAT) {
+    if (state.phase !== 'discard' || state.currentSeat !== presenterSeat) return null;
+    const player = state.players[presenterSeat];
+    const face = SCRIPTED_DISCARDS[player.melds.length];
+    return player.concealed.find((tile) => tile.tileId === face)?.id ?? null;
 }
 
 // Each bot discards the tile it just drew; remembered per round and seat.

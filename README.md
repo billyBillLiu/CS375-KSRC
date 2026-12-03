@@ -38,11 +38,29 @@ do not return in time, the round ends and everyone else goes back to the room.
 Expand the details below the table to
 inspect public melds, specials and discards.
 
-For a short presentation, open **http://127.0.0.1:5173/?demo**. You play seat 1
-against three bots in a scripted round that is one turn from winning. Discard
-the highlighted 1BIN, Claim the Peng on 6BIN, discard 7TAO, Claim the Chi on
-3TAO, discard 9BIN, then Draw front (a flower) and Draw back to win. The script
-lives in `backend/src/game/demo.js`.
+### Demo mode
+
+For a short presentation, open **http://127.0.0.1:5173/?demo**. The normal home
+screen appears; click **Create Game** and three bots (Mei, Jun and Lin) join one
+at a time and ready up. Press **Ready** to start. The demo room is private: it
+is not listed and cannot be joined by code. **Join Game** on the demo page still
+joins regular rooms.
+
+You play seat 1 in a scripted round that is one turn from winning:
+
+1. Discard 1BIN (the opening tile, outlined).
+2. Claim the Peng on 6BIN.
+3. Discard 7TAO.
+4. Claim the Chi on 3TAO.
+5. Discard 9BIN.
+6. Draw front (a flower), then Draw back to win with the Gold as a wildcard.
+
+Each scripted discard has a single darker pixel near the bottom-right corner of
+its face, so the presenter can find it without the audience noticing. Bots move
+about once a second and claim windows stay open for 20 seconds. Optional extras:
+press Pass before the Chi and take it as a retained Chi on your turn, or reload
+mid-round to show the seat being held and resumed. The script lives in
+`backend/src/game/demo.js`.
 
 ## Setup
 

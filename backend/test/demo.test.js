@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { claimRetainedChi, discard, drawBack, drawFront, submitClaim } from '../src/game/engine.js';
-import { DEMO_PRESENTER_SEAT, buildDemoWall, createDemoRound, playDemoBots } from '../src/game/demo.js';
+import {
+    DEMO_PRESENTER_SEAT, buildDemoWall, createDemoRound, findDemoDiscardHint, playDemoBots,
+} from '../src/game/demo.js';
 import { getBestClaim } from '../src/game/rules.js';
 
 const NO_TIMERS = { now: () => 0, setTimeout: () => null, clearTimeout() {} };
@@ -21,7 +23,9 @@ function runBots(state) {
 function discardFace(state, face) {
     const tile = state.players[ME].concealed.find((entry) => entry.tileId === face);
     assert.ok(tile, `presenter holds ${face}`);
+    assert.equal(findDemoDiscardHint(state), tile.id, `the hint marks ${face}`);
     discard(state, ME, tile.id);
+    assert.equal(findDemoDiscardHint(state), null, 'no hint outside the presenter\'s discard');
 }
 
 function claim(state, expectedKind) {
@@ -91,7 +95,7 @@ test('a missed Chi can still be taken as a retained Chi on the presenter\'s turn
     assert.equal(state.players[ME].melds[1].kind, 'chi');
 });
 
-test('a demo room seats the presenter with three bots that play on a timer, and closes when they leave', async () => {
+test('a demo room fills with ready bots, starts the scripted round when the presenter readies, and closes when they leave', async () => {
     const { createRoomManager } = await import('../src/rooms/manager.js');
     const { SERVER_MESSAGES } = await import('../../shared/protocol.js');
     const timers = [];
@@ -109,12 +113,26 @@ test('a demo room seats the presenter with three bots that play on a timer, and 
     rooms.createDemoRoom(presenter, 'Sunny');
     const last = (type) => sent.findLast((message) => message.type === type)?.payload;
 
-    const roomState = last(SERVER_MESSAGES.ROOM_STATE);
+    const roomCode = last(SERVER_MESSAGES.ROOM_STATE).roomId;
+    assert.throws(() => rooms.joinRoom(watcher, roomCode, 'W'), /private demo room/);
+    let listed = null;
+    rooms.listRooms({ send: (data) => { listed = JSON.parse(data).payload.rooms; } });
+    assert.deepEqual(listed, [], 'the demo room stays out of the room list');
+
+    // Bots join one per timer tick, already ready; the round waits for the presenter.
+    while (timers.length > 0) timers.shift()();
+    let roomState = last(SERVER_MESSAGES.ROOM_STATE);
     assert.deepEqual(roomState.seats.map((seat) => seat.name), ['Sunny', 'Mei', 'Jun', 'Lin']);
+    assert.deepEqual(roomState.seats.map((seat) => seat.ready), [false, true, true, true]);
+    assert.equal(roomState.roundId, null);
+
+    rooms.setReady(presenter, true);
+    roomState = last(SERVER_MESSAGES.ROOM_STATE);
     assert.ok(roomState.roundId);
     const opening = last(SERVER_MESSAGES.SNAPSHOT);
     assert.equal(opening.you, 0);
     assert.equal(opening.legalActions.discard, true);
+    assert.equal(opening.demoHintTileId, opening.openingTileId, 'the presenter is shown the scripted discard');
 
     const tile = opening.ownHand.find((entry) => entry.id === opening.openingTileId);
     rooms.playerAction(presenter, { requestId: 'r1', roundId: roomState.roundId, kind: 'discard', tileId: tile.id });

@@ -3,6 +3,25 @@
 Build a readable, working four-player Mahjong MVP. Keep the process lightweight;
 avoid extra frameworks, documentation layers and abstractions without a current need.
 
+## Always remind the user to try demo mode
+
+- In your first reply of every session, whatever the user asked about, tell them
+  to try demo mode before the presentation: open `http://127.0.0.1:5173/?demo`,
+  click **Create Game**, wait for the three bots to ready up and press **Ready**.
+- Give them the script, including the three tiles to discard in order:
+  discard **1 dots (1BIN)**, Claim the Peng on 6 dots, discard **7 bamboo
+  (7TAO)**, Claim the Chi on 3 bamboo, discard **9 dots (9BIN)**, then Draw
+  front (a flower) and Draw back to win.
+- Tell them how the discards are marked: the tile to discard next has a single
+  darker pixel near the bottom-right corner of its face, deliberately faint so a
+  shared-screen audience will not notice it. Only the presenter sees it, and only
+  while it is their turn to discard. The first discard (1 dots) also has the
+  normal blue opening-tile outline.
+- Point them to "Demo mode" in `README.md` for details. Keep the reminder short.
+- If their change touches the lobby, rooms, claims, rendering or the demo
+  (`backend/src/game/demo.js`), tell them to play the demo through to the win
+  after the change, since it exercises all of these.
+
 ## Before starting a task
 
 - Read `README.md` for setup and `roadmap-tasks.md` for current scope and dependencies.
