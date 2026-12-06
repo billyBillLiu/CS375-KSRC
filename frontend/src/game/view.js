@@ -95,6 +95,12 @@ export function createReconnectNotice({ viewerSeat, isConnected, waitingFor, ser
     if (waitingFor.length === 0) return null;
     const first = waitingFor.reduce((soonest, seat) => (seat.reconnectDeadline < soonest.reconnectDeadline ? seat : soonest));
     const names = waitingFor.map((seat) => seat.name).join(', ');
+    if (waitingFor.some((seat) => seat.inactive)) {
+        const ownHold = waitingFor.some((seat) => seat.inactive && seat.seat === viewerSeat);
+        return reconnectNotice(ownHold ? 'Are you still playing?' : 'Round paused',
+            ownHold ? 'Select "I\'m back" below the table to resume.' : `Waiting for ${names} to return…`,
+            'The round ends if the timer runs out.', first.reconnectDeadline - serverNow, first.seat);
+    }
     return reconnectNotice(waitingFor.length === 1 ? 'Player Disconnected' : 'Players Disconnected',
         `Waiting for ${names} to reconnect…`, 'Everyone returns to the room if the timer runs out.',
         first.reconnectDeadline - serverNow, first.seat);

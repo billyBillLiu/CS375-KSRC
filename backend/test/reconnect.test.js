@@ -82,7 +82,7 @@ test('a disconnect mid-round holds the seat and pauses play for everyone', () =>
     assert.deepEqual(snapshot.waitingFor, [{ seat: 2, name: 'C', reconnectDeadline: 1000 + RECONNECT_HOLD_MS }]);
     assert.equal(snapshot.legalActions.discard, false);
     rooms.playerAction(sockets[0], { requestId: 'r1', roundId, kind: 'discard', tileId: snapshot.ownHand[0].id });
-    assert.match(sockets[0].last(SERVER_MESSAGES.ACTION_RESULT).reason, /waiting for a player to reconnect/);
+    assert.match(sockets[0].last(SERVER_MESSAGES.ACTION_RESULT).reason, /waiting for a player to return/);
 });
 
 test('reconnecting with the seat token within the hold restores the seat and resumes play', () => {
@@ -156,4 +156,62 @@ test('pausing a claim window keeps its remaining time until play resumes', () =>
     assert.equal(state.phase, 'claims');
     clock.advance(1);
     assert.notEqual(state.phase, 'claims');
+});
+
+test('45 seconds without a required move pauses all seats and only the idle player can resume their turn', () => {
+    const { rooms, sockets, tokens, clock, roundId } = startRound();
+    clock.advance(44999);
+    rooms.playerAction(sockets[0], { roundId, requestId: 'invalid', kind: 'drawFront' });
+    assert.equal(sockets[0].last(SERVER_MESSAGES.ACTION_RESULT).accepted, false);
+    assert.deepEqual(sockets[0].last(SERVER_MESSAGES.SNAPSHOT).waitingFor, []);
+    clock.advance(1);
+    for (const socket of sockets) {
+        const snapshot = socket.last(SERVER_MESSAGES.SNAPSHOT);
+        assert.deepEqual(snapshot.waitingFor, [{ seat: 0, name: 'A', reconnectDeadline: 75000, inactive: true }]);
+        assert.ok(Object.values(snapshot.legalActions).every((action) => !action));
+    }
+    assert.throws(() => rooms.resumeSeat(sockets[1], '1', tokens[1]), /already in a room/);
+    clock.advance(RECONNECT_HOLD_MS - 1);
+    rooms.resumeSeat(sockets[0], '1', tokens[0]);
+    clock.advance(44999);
+    const view = sockets[0].last(SERVER_MESSAGES.SNAPSHOT);
+    assert.equal(view.roundId, roundId);
+    assert.deepEqual(view.waitingFor, []);
+    rooms.playerAction(sockets[0], { roundId, requestId: 'discard', kind: 'discard', tileId: view.ownHand[0].id });
+    clock.advance(CLAIM_WINDOW_MS);
+    assert.equal(sockets[1].last(SERVER_MESSAGES.SNAPSHOT).legalActions.drawFront, true);
+    clock.advance(44999);
+    assert.deepEqual(sockets[1].last(SERVER_MESSAGES.SNAPSHOT).waitingFor, []);
+    clock.advance(1);
+    assert.equal(sockets[1].last(SERVER_MESSAGES.SNAPSHOT).waitingFor[0].seat, 1);
+});
+
+test('an expired AFK hold frees the connected seat and ends the round without a score', () => {
+    const { rooms, sockets, tokens, clock, state } = startRound();
+    clock.advance(45000);
+    clock.advance(RECONNECT_HOLD_MS);
+    assert.equal(state.endReason, 'player_inactive');
+    assert.equal(state.score, null);
+    assert.match(sockets[0].last(SERVER_MESSAGES.ROOM_LIST).notice, /timed out/);
+    for (const socket of sockets.slice(1)) {
+        const room = socket.last(SERVER_MESSAGES.ROOM_STATE);
+        assert.equal(room.roundId, null);
+        assert.equal(room.seats[0], null);
+        assert.ok(room.seats.slice(1).every((seat) => !seat.ready));
+        assert.match(room.notice, /A did not return/);
+    }
+    assert.throws(() => rooms.resumeSeat(sockets[0], '1', tokens[0]), /no longer held/);
+    rooms.joinRoom(sockets[0], '1', 'Returning player');
+    assert.notEqual(sockets[0].last(SERVER_MESSAGES.ROOM_STATE).token, tokens[0]);
+});
+
+test('disconnecting during an AFK hold keeps the original expiry', () => {
+    const { rooms, sockets, clock } = startRound();
+    clock.advance(45000);
+    clock.advance(20000);
+    rooms.removeConnection(sockets[0]);
+    assert.deepEqual(sockets[1].last(SERVER_MESSAGES.SNAPSHOT).waitingFor,
+        [{ seat: 0, name: 'A', reconnectDeadline: 75000 }]);
+    clock.advance(10000);
+    assert.equal(sockets[1].last(SERVER_MESSAGES.ROOM_STATE).roundId, null);
 });

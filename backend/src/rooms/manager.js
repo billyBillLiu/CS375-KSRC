@@ -10,6 +10,7 @@ import { MAX_NAME_LENGTH, RECONNECT_HOLD_MS, SEAT_COUNT, SERVER_MESSAGES, create
 
 // Pause between demo bot actions so an audience can follow each move.
 const DEMO_STEP_MS = 900;
+const MOVE_TIMEOUT_MS = 45000;
 const NO_ACTIONS = Object.freeze({ drawFront: false, drawBack: false, discard: false, claim: null, pass: false });
 
 // Thrown for requests the player cannot make; the message is sent back as an error.
@@ -76,10 +77,13 @@ export function createRoomManager({
         }));
     }
 
-    function broadcastRoomList() {
+    function broadcastRoomList(timedOutSockets = []) {
         const payload = { rooms: roomSummaries() };
         for (const socket of sockets) {
-            if (!membershipBySocket.has(socket)) send(socket, SERVER_MESSAGES.ROOM_LIST, payload);
+            if (!membershipBySocket.has(socket)) {
+                send(socket, SERVER_MESSAGES.ROOM_LIST, timedOutSockets.includes(socket)
+                    ? { ...payload, notice: 'Your turn timed out. The round ended.' } : payload);
+            }
         }
     }
 
@@ -95,19 +99,46 @@ export function createRoomManager({
         });
     }
 
-    function disconnectedSeats(room) {
-        return room.seats.flatMap((seat, index) => (seat && !seat.socket
-            ? [{ seat: index, name: seat.name, reconnectDeadline: seat.reconnectDeadline }] : []));
+    function heldSeats(room) {
+        const held = [];
+        room.seats.forEach((player, seat) => {
+            if (!player || player.reconnectDeadline === null) return;
+            const entry = { seat, name: player.name, reconnectDeadline: player.reconnectDeadline };
+            if (player.socket) entry.inactive = true;
+            held.push(entry);
+        });
+        return held;
     }
 
     function isPaused(room) {
-        return Boolean(room.round) && disconnectedSeats(room).length > 0;
+        return Boolean(room.round) && heldSeats(room).length > 0;
+    }
+
+    function clearMoveTimer(room) {
+        clearTimer(room.moveTimer);
+        room.moveTimer = null;
+    }
+
+    function updateMoveTimer(room, paused) {
+        const { currentSeat, phase } = room.round;
+        const player = room.seats[currentSeat];
+        if (paused || !['drawFront', 'drawBack', 'discard'].includes(phase) || !player?.socket || player.socket.isBot) {
+            clearMoveTimer(room);
+        } else if (room.moveTimer === null) {
+            const timer = setTimer(() => {
+                if (room.moveTimer !== timer) return;
+                holdSeat(room, player);
+            }, MOVE_TIMEOUT_MS);
+            room.moveTimer = timer;
+            timer?.unref?.();
+        }
     }
 
     function broadcastSnapshots(room) {
         recordSession(room);
         const serverNow = now();
-        const waitingFor = disconnectedSeats(room);
+        const waitingFor = heldSeats(room);
+        updateMoveTimer(room, waitingFor.length > 0);
         room.seats.forEach((seat, index) => {
             if (!seat?.socket) return;
             const view = createGameView(room.round, index, serverNow);
@@ -132,6 +163,7 @@ export function createRoomManager({
     function closeIfNoPlayers(room) {
         if (!room.seats.every((seat) => seat === null || seat.socket?.isBot)) return false;
         room.seats.fill(null);
+        clearMoveTimer(room);
         recordSession(room);
         clearTimer(room.demoTimer);
         rooms.delete(room.id);
@@ -172,7 +204,7 @@ export function createRoomManager({
     }
 
     function openRoom() {
-        const room = { id: String(nextRoomId++), seats: Array(SEAT_COUNT).fill(null) };
+        const room = { id: String(nextRoomId++), seats: Array(SEAT_COUNT).fill(null), moveTimer: null };
         room.session = {
             id: randomUUID(), roomCode: room.id, startedAt: new Date(now()).toISOString(),
             endedAt: null, endReason: null, participants: [], rounds: [],
@@ -251,6 +283,7 @@ export function createRoomManager({
 
     function leaveRoom(socket) {
         const { room, seat } = membershipOf(socket);
+        clearTimer(room.seats[seat].holdTimer);
         if (room.round && room.round.phase !== 'over') {
             abandonRound(room.round, 'player_left');
             recordSession(room);
@@ -277,7 +310,7 @@ export function createRoomManager({
             const { room, seat } = membershipOf(socket);
             if (!room.round) throw new RoomError('no round in progress');
             if (payload.roundId !== room.roundId) throw new RoomError('that action is for an earlier round');
-            if (isPaused(room)) throw new RoomError('waiting for a player to reconnect');
+            if (isPaused(room)) throw new RoomError('waiting for a player to return');
             // ponytail: one map per round; it grows by one entry per action and is dropped with the round.
             const previous = room.actionResults.get(`${seat}:${requestId}`);
             if (previous) {
@@ -294,7 +327,10 @@ export function createRoomManager({
             }
             room.actionResults.set(`${seat}:${requestId}`, result);
             send(socket, SERVER_MESSAGES.ACTION_RESULT, result);
-            if (result.accepted) broadcastSnapshots(room);
+            if (result.accepted) {
+                clearMoveTimer(room);
+                broadcastSnapshots(room);
+            }
         } catch (error) {
             if (!(error instanceof RoomError)) throw error;
             send(socket, SERVER_MESSAGES.ACTION_RESULT, { requestId, accepted: false, reason: error.message });
@@ -304,29 +340,36 @@ export function createRoomManager({
     // During a live round the seat is held and play pauses; elsewhere the seat is freed.
     function removeConnection(socket) {
         const membership = membershipBySocket.get(socket);
-        if (membership && membership.room.round && membership.room.round.phase !== 'over') holdSeat(membership);
-        else if (membership) leaveRoom(socket);
+        if (membership && membership.room.round && membership.room.round.phase !== 'over') {
+            const player = membership.room.seats[membership.seat];
+            membershipBySocket.delete(socket);
+            player.socket = null;
+            holdSeat(membership.room, player);
+        } else if (membership) leaveRoom(socket);
         sockets.delete(socket);
     }
 
-    function holdSeat({ room, seat }) {
-        const player = room.seats[seat];
-        membershipBySocket.delete(player.socket);
-        player.socket = null;
-        player.reconnectDeadline = now() + RECONNECT_HOLD_MS;
-        player.holdTimer = setTimer(() => expireHold(room, player), RECONNECT_HOLD_MS);
-        player.holdTimer?.unref?.();
+    function holdSeat(room, player) {
+        // Dropping the connection during an AFK hold keeps its original deadline.
+        if (player.reconnectDeadline === null) {
+            player.reconnectDeadline = now() + RECONNECT_HOLD_MS;
+            player.holdTimer = setTimer(() => expireHold(room, player), RECONNECT_HOLD_MS);
+            player.holdTimer?.unref?.();
+        }
         pauseRound(room.round);
         broadcastSnapshots(room);
     }
 
-    // Ends the round, removes everyone still disconnected and returns the rest to the room.
+    // The earliest expired hold ends the round for everyone.
     function expireHold(room, player) {
-        if (!room.seats.includes(player) || player.socket) return;
-        const departed = room.seats.filter((seat) => seat && !seat.socket);
-        for (const seat of departed) clearTimer(seat.holdTimer);
+        if (!room.seats.includes(player) || player.reconnectDeadline === null) return;
+        const departed = room.seats.filter((seat) => seat && seat.reconnectDeadline !== null);
+        for (const seat of departed) {
+            clearTimer(seat.holdTimer);
+            if (seat.socket) membershipBySocket.delete(seat.socket);
+        }
         room.seats = room.seats.map((seat) => (departed.includes(seat) ? null : seat));
-        if (room.round) abandonRound(room.round, 'player_disconnected');
+        if (room.round) abandonRound(room.round, player.socket ? 'player_inactive' : 'player_disconnected');
         recordSession(room);
         room.round = null;
         room.roundId = null;
@@ -334,19 +377,26 @@ export function createRoomManager({
         for (const seat of room.seats) if (seat) seat.ready = false;
         if (!closeIfNoPlayers(room)) {
             const names = departed.map((seat) => seat.name).join(', ');
-            broadcastRoomState(room, `${names} did not reconnect, so the round ended.`);
+            const reason = departed.some((seat) => seat.socket) ? 'did not return' : 'did not reconnect';
+            broadcastRoomState(room, `${names} ${reason}, so the round ended.`);
         }
-        broadcastRoomList();
+        broadcastRoomList(departed.map((seat) => seat.socket));
     }
 
     // Reattaches a socket to the seat its token belongs to. A newer tab replaces an older one.
     function resumeSeat(socket, roomId, token) {
-        if (membershipBySocket.has(socket)) throw new RoomError('already in a room');
         const room = rooms.get(String(roomId));
         const seat = typeof token === 'string' && room ? room.seats.findIndex((player) => player?.token === token) : -1;
         if (seat === -1) throw new RoomError('that seat is no longer held');
         const player = room.seats[seat];
-        if (player.socket) {
+        if (membershipBySocket.has(socket) && (player.socket !== socket || player.reconnectDeadline === null)) {
+            throw new RoomError('already in a room');
+        }
+        if (player.reconnectDeadline !== null && now() >= player.reconnectDeadline) {
+            expireHold(room, player);
+            throw new RoomError('that seat is no longer held');
+        }
+        if (player.socket && player.socket !== socket) {
             membershipBySocket.delete(player.socket);
             listRooms(player.socket);
             send(player.socket, SERVER_MESSAGES.ERROR, { reason: 'this seat was opened in another tab' });
