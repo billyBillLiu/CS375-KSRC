@@ -13,6 +13,7 @@ import {
 import { renderRoundDetails } from './ui/round-details.js';
 
 const canvas = document.querySelector('#game');
+const resumeTurn = document.querySelector('#resume-turn');
 const status = document.querySelector('.status');
 const connectionStatus = document.querySelector('.connection-status');
 const roundSummary = document.querySelector('.round-summary');
@@ -192,6 +193,8 @@ function enterRoomFromUrl() {
 // Shown over the table during a live round: our own lost connection, or a held seat's countdown.
 function updateReconnectNotice() {
     const roundIsLive = tableView && tableView.phase !== 'over';
+    resumeTurn.hidden = !roundIsLive || !isConnected
+        || !waitingFor.some((seat) => seat.inactive && seat.seat === tableView.viewerSeat);
     renderer?.setReconnectNotice(roundIsLive ? createReconnectNotice({
         viewerSeat: tableView.viewerSeat,
         isConnected,
@@ -201,6 +204,11 @@ function updateReconnectNotice() {
         connectionLostAt,
     }) : null);
 }
+resumeTurn.addEventListener('click', () => {
+    const roomId = roomInUrl();
+    connection.send(CLIENT_MESSAGES.RESUME_SEAT, { roomId, token: sessionStorage.getItem(seatTokenKey(roomId)) });
+    resumeTurn.hidden = true;
+});
 // ponytail: a fixed 250 ms tick; it only redraws while a notice is showing.
 setInterval(updateReconnectNotice, 250);
 
@@ -230,6 +238,7 @@ const connection = connectToServer({
                 setRoomInUrl(null);
             }
             lobby.showRoomList(payload.rooms);
+            if (payload.notice) lobby.showMessage(payload.notice);
             clearRound();
         } else if (type === SERVER_MESSAGES.ROOM_STATE) {
             pendingRoom = null;

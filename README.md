@@ -35,6 +35,10 @@ then click Ready in each. The lobby menus also work with Tab and Enter. Separate
 If a player's connection drops or they reload during a round, play pauses and
 their seat is held for 30 seconds; the same tab rejoins automatically. If they
 do not return in time, the round ends and everyone else goes back to the room.
+Players have 45 seconds for each required draw or discard. If a player misses that
+deadline, play pauses for the same 30-second grace period. The player can click
+**I'm back** below the table to resume. If time runs out, their seat opens and
+the round ends without a score. Claim windows keep their own shorter deadline.
 Expand the details below the table to
 inspect public melds, specials and discards.
 
