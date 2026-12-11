@@ -6,7 +6,7 @@ import { createLobby } from './ui/lobby.js';
 import { createLeaderboard } from './ui/leaderboard.js';
 import { createGameControls } from './ui/game-controls.js';
 import { findHandTileAt, toLogicalPoint } from './canvas/input.js';
-import { isResultsAnimating, resultsToggleAt } from './canvas/results.js';
+import { RESULTS_REVEAL_DELAY_MS, isResultsAnimating, resultsToggleAt } from './canvas/results.js';
 import {
     createReconnectNotice, createRoundResult, createTableView, findDrawnSpecialIds, findDrawnTileId,
 } from './game/view.js';
@@ -34,16 +34,22 @@ const leaderboard = createLeaderboard(document.querySelector('.leaderboard'), do
         results.standingsStatus = status;
         if (standings && !results.standings) {
             results.standings = standings;
-            results.standingsShownAt = performance.now();
+            // A reel that arrives during the reveal pause starts spinning once the screen shows.
+            results.standingsShownAt = results.revealing ? null : performance.now();
         }
         drawResults();
     },
 });
 
+// The end screen once the reveal pause is over; null while the finished table is shown.
+function shownResults() {
+    return results && !results.revealing ? results : null;
+}
+
 // Redraws the end screen, and keeps redrawing each frame while the rank reel spins.
 function drawResults() {
-    renderer?.setResults(results);
-    if (resultsFrame === null && results && isResultsAnimating(results, performance.now())) {
+    renderer?.setResults(shownResults());
+    if (resultsFrame === null && shownResults() && isResultsAnimating(results, performance.now())) {
         resultsFrame = requestAnimationFrame(() => {
             resultsFrame = null;
             drawResults();
@@ -56,13 +62,23 @@ function showResultsForSnapshot(snapshot) {
         results = null;
     } else if (results?.roundId !== snapshot.roundId) {
         results = {
-            ...createRoundResult(snapshot, roomSeatNames),
+            ...createRoundResult(snapshot, roomSeatNames), revealing: true,
             visible: true, hovered: false, standings: null, standingsStatus: 'saving', standingsShownAt: null,
         };
         canvas.setAttribute('aria-label', results.kind === 'win'
             ? `Round over. ${results.winnerName} won with ${results.score.total} points. Press Escape to view the table.`
             : 'Round over. The wall was exhausted with no winner.');
+        const revealedRound = results;
+        setTimeout(() => revealResults(revealedRound), RESULTS_REVEAL_DELAY_MS);
     }
+    drawResults();
+}
+
+// Ends the pause that keeps the finished table, and its winning tile, on screen.
+function revealResults(revealedRound) {
+    if (results !== revealedRound) return;
+    results.revealing = false;
+    if (results.standings) results.standingsShownAt = performance.now();
     drawResults();
 }
 
@@ -74,7 +90,7 @@ function toggleResults() {
 }
 
 document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && results && !lobby.isVisible()) toggleResults();
+    if (event.key === 'Escape' && shownResults() && !lobby.isVisible()) toggleResults();
 });
 
 const controls = createGameControls(document.querySelector('.game-controls'), {
@@ -89,7 +105,7 @@ function drawTable(selectedTileId) {
 canvas.addEventListener('click', (event) => {
     const { x, y } = toLogicalPoint(canvas, event);
     if (lobby.click(x, y) || !tableView) return;
-    if (results) {
+    if (shownResults()) {
         if (resultsToggleAt(results, x, y)) toggleResults();
         if (results.visible) return;
     }
@@ -99,7 +115,7 @@ canvas.addEventListener('click', (event) => {
 
 canvas.addEventListener('mousemove', (event) => {
     const { x, y } = toLogicalPoint(canvas, event);
-    const overResultsButton = Boolean(results && !lobby.isVisible() && resultsToggleAt(results, x, y));
+    const overResultsButton = Boolean(shownResults() && !lobby.isVisible() && resultsToggleAt(results, x, y));
     if (results && results.hovered !== overResultsButton) {
         results.hovered = overResultsButton;
         drawResults();

@@ -6,6 +6,8 @@ import { RANK_SPIN_MS, rankReelStart, rankReelValue } from '../game/view.js';
 // The end-of-round screen: winner, revealed hand, score and an animated leaderboard
 // rank. Drawing and hit testing share these rectangles.
 const PANEL = { x: 40, y: 20, w: 304, h: 178 };
+// How long the finished table stays visible, so players see the winning tile first.
+export const RESULTS_REVEAL_DELAY_MS = 2000;
 const REEL = { x: 236, y: 127, w: 60, h: 26 };
 const HAND_ROW = { centerX: 192, y: 76, maxWidth: 284 };
 export const RESULTS_TOGGLE = {

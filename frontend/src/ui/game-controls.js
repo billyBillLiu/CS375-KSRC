@@ -81,7 +81,8 @@ export function createGameControls(root, { send, onSelectionChange }) {
                 actionStatus.textContent = '';
             }
             view = nextView;
-            if (!view.ownHand.some((tile) => tile.id === selectedTileId)) selectedTileId = null;
+            // A finished round has nothing to discard; only the winning tile stays marked.
+            if (view.phase === 'over' || !view.ownHand.some((tile) => tile.id === selectedTileId)) selectedTileId = null;
             root.hidden = false;
             render();
             return selectedTileId;
