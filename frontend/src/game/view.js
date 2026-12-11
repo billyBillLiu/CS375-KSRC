@@ -30,6 +30,7 @@ export function createTableView(snapshot) {
         viewerSeat: snapshot.you,
         currentSeat: snapshot.currentSeat,
         phase: snapshot.phase,
+        winner: snapshot.winner ?? null,
         wallCount: snapshot.wallCount,
         ownHand: snapshot.ownHand.map(mapTile).sort((a, b) => handOrder(a) - handOrder(b)),
         goldIndicator: mapTile(snapshot.gold),
@@ -62,7 +63,10 @@ export function createTableView(snapshot) {
 // previous snapshot. It stays marked until it is discarded or the turn ends.
 // The dealer's extra opening tile comes from the server, since there is no earlier hand to compare.
 export function findDrawnTileId(previous, next) {
-    if (next.currentSeat !== next.viewerSeat || next.phase !== 'discard') return null;
+    // The winner's last tile stays marked too, so the pause before the end screen shows it.
+    const isOwnDiscardTurn = next.currentSeat === next.viewerSeat && next.phase === 'discard';
+    const isOwnWin = next.phase === 'over' && next.winner === next.viewerSeat;
+    if (!isOwnDiscardTurn && !isOwnWin) return null;
     if (next.openingTileId && next.ownHand.some((tile) => tile.id === next.openingTileId)) return next.openingTileId;
     if (!previous || previous.roundId !== next.roundId) return null;
     const previousIds = new Set(previous.ownHand.map((tile) => tile.id));

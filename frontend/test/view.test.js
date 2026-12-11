@@ -220,3 +220,13 @@ test('the rank reel rolls from below the player\'s spot, overshoots briefly and 
     assert.ok(rankReelValue(rankReelStart(1, 1), 1, RANK_SPIN_MS * 0.9) >= 1, 'rank 1 never shows #0');
     assert.equal(rankReelStart(1, 1), 7);
 });
+
+test('the winning tile stays marked for the winner once the round is over', async () => {
+    const { findDrawnTileId } = await import('../src/game/view.js');
+    const tile = (id) => ({ id, identity: '1WAN' });
+    const before = { roundId: 'r', viewerSeat: 0, currentSeat: 0, phase: 'drawBack', winner: null, ownHand: ['a', 'b'].map(tile) };
+    const won = { ...before, phase: 'over', winner: 0, ownHand: ['a', 'b', 'w'].map(tile) };
+    assert.equal(findDrawnTileId(before, won), 'w');
+    assert.equal(findDrawnTileId(before, { ...won, winner: 2 }), null, 'only the winner\'s own tile is marked');
+    assert.equal(findDrawnTileId(before, { ...won, winner: null }), null, 'an exhausted wall marks nothing');
+});
